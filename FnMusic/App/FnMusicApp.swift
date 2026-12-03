@@ -180,6 +180,7 @@ struct FnMusicApp: App {
     @NSApplicationDelegateAdaptor(ApplicationMenuLocalizer.self) private var menuLocalizer
     @Environment(\.openWindow) private var openWindow
     @State private var app = AppState()
+    @State private var menuBarPlayer = MenuBarPlayerController()
     @AppStorage("appearance") private var appearance = "system"
 
     init() {
@@ -212,6 +213,7 @@ struct FnMusicApp: App {
             .focusEffectDisabled()
             .onAppear { Self.syncAppAppearance(appearance) }
             .onChange(of: appearance) { _, value in Self.syncAppAppearance(value) }
+            .task { menuBarPlayer.start(app: app) }
             .task {
                 // Hosted tests inject their own clients/windows. Never let test
                 // launch access the user's real Keychain or restore a NAS session.
