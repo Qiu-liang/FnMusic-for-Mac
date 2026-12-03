@@ -223,6 +223,71 @@ final class MenuBarPlayerTests: XCTestCase {
             previous: nil, text: "第一句", columnWidth: MenuBarBarLayout.defaultColumnWidth))
     }
 
+    func testRevealMainWindowDelegatesToApplicationMenuLocalizer() {
+        final class MockWindow: NSWindow {
+            var stubIsVisible = false
+            var stubIsMiniaturized = false
+            var deminiaturizeCallCount = 0
+            var makeKeyAndOrderFrontCallCount = 0
+
+            override var isVisible: Bool { stubIsVisible }
+            override var isMiniaturized: Bool { stubIsMiniaturized }
+
+            override func deminiaturize(_ sender: Any?) {
+                deminiaturizeCallCount += 1
+                stubIsMiniaturized = false
+                stubIsVisible = true
+            }
+
+            override func makeKeyAndOrderFront(_ sender: Any?) {
+                makeKeyAndOrderFrontCallCount += 1
+                stubIsVisible = true
+            }
+        }
+
+        let delegate = ApplicationMenuLocalizer()
+        var openCalls = 0
+        var activateCalls = 0
+        delegate.openMainWindow = { openCalls += 1 }
+        delegate.activateApplication = { _ in activateCalls += 1 }
+
+        // Closed / never-registered main window should reopen via ApplicationMenuLocalizer.
+        XCTAssertTrue(MenuBarPlayerController.revealMainWindow(localizer: delegate, app: NSApp))
+        XCTAssertEqual(openCalls, 1)
+        XCTAssertEqual(activateCalls, 1)
+
+        // Minimized main window should deminiaturize and order front without opening a duplicate.
+        let minimized = MockWindow(
+            contentRect: NSRect(x: 0, y: 0, width: 820, height: 600),
+            styleMask: [.titled, .closable, .miniaturizable, .resizable],
+            backing: .buffered,
+            defer: false
+        )
+        minimized.stubIsMiniaturized = true
+        delegate.registerMainWindow(minimized)
+
+        XCTAssertTrue(MenuBarPlayerController.revealMainWindow(localizer: delegate, app: NSApp))
+        XCTAssertEqual(minimized.deminiaturizeCallCount, 1)
+        XCTAssertEqual(minimized.makeKeyAndOrderFrontCallCount, 1)
+        XCTAssertEqual(openCalls, 1)
+        XCTAssertEqual(activateCalls, 2)
+
+        // Visible main window should focus in place.
+        let visible = MockWindow(
+            contentRect: NSRect(x: 0, y: 0, width: 820, height: 600),
+            styleMask: [.titled, .closable, .miniaturizable, .resizable],
+            backing: .buffered,
+            defer: false
+        )
+        visible.stubIsVisible = true
+        delegate.registerMainWindow(visible)
+
+        XCTAssertTrue(MenuBarPlayerController.revealMainWindow(localizer: delegate, app: NSApp))
+        XCTAssertEqual(visible.makeKeyAndOrderFrontCallCount, 1)
+        XCTAssertEqual(openCalls, 1)
+        XCTAssertEqual(activateCalls, 3)
+    }
+
     // MARK: - Rendering
 
     private func content(text: String, isPlaying: Bool = true, hasTrack: Bool = true,

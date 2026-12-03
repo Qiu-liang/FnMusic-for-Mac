@@ -275,6 +275,7 @@ final class MenuBarPlayerController: NSObject {
     private var displayedText: String?
     private var displayedPlaying: Bool?
     private var displayedHasTrack: Bool?
+    private var displayedAccessibilityLabel: String?
     /// What the canvas currently shows. AppKit calls
     /// `viewDidChangeEffectiveAppearance` on every display pass and the status
     /// bar even alternates between vibrant and plain dark appearances, so the
@@ -304,7 +305,7 @@ final class MenuBarPlayerController: NSObject {
             update()
             return
         }
-        guard !Self.isRunningTests else { return }
+        guard !FnMusicApp.isRunningTests else { return }
 
         columnWidth = Self.storedColumnWidth()
         let item = NSStatusBar.system.statusItem(withLength: MenuBarBarLayout.statusLength(columnWidth: columnWidth))
@@ -321,7 +322,7 @@ final class MenuBarPlayerController: NSObject {
         self.canvas = canvas
 
         defaultsObserver = NotificationCenter.default.addObserver(
-            forName: UserDefaults.didChangeNotification, object: nil, queue: .main
+            forName: UserDefaults.didChangeNotification, object: UserDefaults.standard, queue: .main
         ) { [weak self] _ in
             Task { @MainActor [weak self] in self?.update() }
         }
@@ -338,6 +339,7 @@ final class MenuBarPlayerController: NSObject {
         canvas = nil
         if let defaultsObserver { NotificationCenter.default.removeObserver(defaultsObserver) }
         defaultsObserver = nil
+        displayedAccessibilityLabel = nil
         app = nil
     }
 
@@ -353,16 +355,24 @@ final class MenuBarPlayerController: NSObject {
         case .previous: app?.library?.player.previous()
         case .toggle: app?.library?.player.toggle()
         case .next: app?.library?.player.next()
-        case .text: Self.revealMainWindow()
+        case .text: _ = Self.revealMainWindow()
         case .none: break
         }
     }
 
-    private static func revealMainWindow() {
-        NSApp.activate(ignoringOtherApps: true)
-        guard let window = NSApp.windows.first(where: { $0.canBecomeMain }) else { return }
+    @discardableResult
+    static func revealMainWindow(
+        localizer: ApplicationMenuLocalizer? = .shared,
+        app: NSApplication = .shared
+    ) -> Bool {
+        if let localizer, localizer.presentMainWindow(using: app) {
+            return true
+        }
+        app.activate()
+        guard let window = app.windows.first(where: { $0.canBecomeMain }) else { return false }
         if window.isMiniaturized { window.deminiaturize(nil) }
         window.makeKeyAndOrderFront(nil)
+        return true
     }
 
     /// Observation drives the canvas; elapsed time is tracked so the lyric line
@@ -418,8 +428,15 @@ final class MenuBarPlayerController: NSObject {
         let isPlaying = player?.isPlaying ?? false
         let hasTrack = track != nil
         if let button = statusItem.button {
-            button.toolTip = MenuBarNowPlaying.tooltip(track: track)
-            button.setAccessibilityLabel(MenuBarNowPlaying.accessibilityLabel(track: track, text: text))
+            let tooltip = MenuBarNowPlaying.tooltip(track: track)
+            if button.toolTip != tooltip {
+                button.toolTip = tooltip
+            }
+            let label = MenuBarNowPlaying.accessibilityLabel(track: track, text: text)
+            if displayedAccessibilityLabel != label {
+                displayedAccessibilityLabel = label
+                button.setAccessibilityLabel(label)
+            }
         }
 
         // No early return on "nothing changed": a column-width change keeps
@@ -450,10 +467,10 @@ final class MenuBarPlayerController: NSObject {
         // a play-state or appearance change keeps the line where it is.
         let restart = Self.restartsScroll(previous: renderedKey, text: text, columnWidth: columnWidth)
         let preservedOffset = canvas.content.offset
-        renderedKey = key
         let tint: Color = isDarkInk ? .white : .black
         guard let lyric = Self.raster(MenuBarLyricStrip(text: text, tint: tint)),
               let controls = Self.raster(MenuBarControlsStrip(isPlaying: isPlaying, tint: tint)) else { return }
+        renderedKey = key
         textImage = lyric
         controlsImage = controls
         textWidth = CGFloat(lyric.width) / Self.scale
@@ -462,7 +479,7 @@ final class MenuBarPlayerController: NSObject {
         canvas.content = MenuBarCanvasView.Content(
             text: lyric, controls: controls, textWidth: textWidth,
             columnWidth: columnWidth, hasTrack: hasTrack,
-            offset: isScrolling ? (restart ? 0 : preservedOffset) : nil)
+            offset: isScrolling ? (restart ? 0 : (preservedOffset ?? 0)) : nil)
         canvas.needsDisplay = true
         updateScrolling(visible: visible)
     }
@@ -522,16 +539,5 @@ final class MenuBarPlayerController: NSObject {
         let renderer = ImageRenderer(content: view)
         renderer.scale = scale
         return renderer.cgImage
-    }
-
-    private static var isRunningTests: Bool {
-        #if DEBUG
-        // Hosted tests would otherwise leave a real status item behind and
-        // touch the developer's live menu bar.
-        return NSClassFromString("XCTestCase") != nil
-            || ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] != nil
-        #else
-        return false
-        #endif
     }
 }
